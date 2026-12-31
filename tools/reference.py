@@ -24,3 +24,14 @@ with (base/'earth.csv').open('w') as output:
             lon2,lat2=rng.uniform(-180,180),rng.uniform(-89.99,89.99)
             az,_,d=g.inv(lon,lat,lon2,lat2)
             print(name,lon,lat,h,*tr.transform(lon,lat,h),lon2,lat2,az%360,d,sep=',',file=output)
+
+# Stress the local transverse Mercator domain, including both sides of the dateline.
+with (base/'projection-edges.csv').open('w') as output:
+    for code in (4547, 4526, 32660, 32701):
+        crs = CRS.from_epsg(code)
+        tr = Transformer.from_crs(crs.geodetic_crs, crs, always_xy=True)
+        meridian = crs.coordinate_operation.params[1].value
+        for delta in (-12, -3, 0, 3, 12):
+            lon = (meridian + delta + 180) % 360 - 180
+            for lat in (-89.9, -80, -0.000001, 0, 20, 84, 89.9):
+                print(code, lon, lat, *tr.transform(lon, lat, errcheck=True), sep=',', file=output)

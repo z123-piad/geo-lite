@@ -4,6 +4,9 @@ package dev.geolite;
 public record Geo(double lon, double lat, double height) {
     public Geo(double lon, double lat) { this(lon, lat, 0); }
     public Geo {
+        check(lon, lat, height);
+    }
+    static void check(double lon, double lat, double height) {
         check(lon, lat);
         if (!Double.isFinite(height)) throw new IllegalArgumentException("Invalid height");
     }
@@ -13,5 +16,13 @@ public record Geo(double lon, double lat, double height) {
     }
     static double wrap(double lon) {
         return lon > 180 ? lon - 360 : lon < -180 ? lon + 360 : lon;
+    }
+    static Geo result(double lon, double lat, double height, double[] out, int i) {
+        if (out == null) return new Geo(lon, lat, height);
+        check(lon, lat, height);
+        out[i] = lon;
+        out[i+1] = lat;
+        out[i+2] = height;
+        return null;
     }
 }

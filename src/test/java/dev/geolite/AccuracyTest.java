@@ -8,11 +8,33 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class AccuracyTest {
     private static double d(String[] row,int i){return Double.parseDouble(row[i]);}
+    private static final class MaxError {
+        private double value;
+        private int row;
+        void observe(double error, int line) {
+            assertTrue(Double.isFinite(error), () -> "Non-finite error at row " + line);
+            if (row==0 || error>value) {
+                value=error;
+                row=line;
+            }
+        }
+        void check(String unit, double limit) {
+            System.out.printf(java.util.Locale.ROOT, "%s=%.10g(row %d) ", unit, value, row);
+            assertTrue(value < limit, () -> unit + " exceeded at row " + row + ": " + value);
+        }
+    }
+
     @Test void projections() throws Exception {
-        double maxM=0,maxDeg=0;
+        checkProjections("projection.csv", 1840);
+    }
+    @Test void projectionDomainEdges() throws Exception {
+        checkProjections("projection-edges.csv", 140);
+    }
+    private void checkProjections(String file, int rows) throws Exception {
+        MaxError metres=new MaxError(), degrees=new MaxError();
         int count=0,code=0;
         Projection p=null;
-        for(String row:Files.readAllLines(Path.of("src/test/resources/projection.csv"))){
+        for(String row:Files.readAllLines(Path.of("src/test/resources", file))){
             String[] v=row.split(",");
             int epsg=Integer.parseInt(v[0]);
             if(code!=epsg){code=epsg;p=Projection.epsg(code);}
@@ -20,33 +42,56 @@ class AccuracyTest {
             var grid=new Grid(d(v,3),d(v,4));
             var result=p.forward(geo);
             var inverse=p.inverse(grid);
-            maxM=max(maxM,Planar.distance(result,grid));
-            maxDeg=max(maxDeg,max(abs(Geo.wrap(inverse.lon()-geo.lon())),abs(inverse.lat()-geo.lat())));
+            double[] batch={geo.lon(),geo.lat(),grid.east(),grid.north()};
+            p.transform(batch,0,1,false);
+            p.transform(batch,2,1,true);
+            assertEquals(result.east(),batch[0],row);
+            assertEquals(result.north(),batch[1],row);
+            assertEquals(inverse.lon(),batch[2],row);
+            assertEquals(inverse.lat(),batch[3],row);
             count++;
+            metres.observe(Planar.distance(result,grid),count);
+            degrees.observe(max(abs(Geo.wrap(inverse.lon()-geo.lon())),abs(inverse.lat()-geo.lat())),count);
         }
-        System.out.printf("projection n=%d max_m=%.10g max_deg=%.10g%n",count,maxM,maxDeg);
-        assertEquals(1840,count);assertTrue(maxM<1e-6);assertTrue(maxDeg<1e-10);
+        assertEquals(rows,count);
+        System.out.printf("%s n=%d ",file,count);
+        metres.check("max_m",1e-6);
+        degrees.check("max_deg",1e-10);
+        System.out.println();
     }
     @Test void earth() throws Exception {
-        double maxXyz=0,maxH=0,maxD=0,maxAz=0,maxEnd=0;
+        MaxError position=new MaxError(), height=new MaxError(), distance=new MaxError();
+        MaxError azimuth=new MaxError(), endpoint=new MaxError();
         int count=0;
         for(String row:Files.readAllLines(Path.of("src/test/resources/earth.csv"))){
             String[] v=row.split(",");var el=Ellipsoid.valueOf(v[0]);
             Geo start=new Geo(d(v,1),d(v,2),d(v,3));
             Ecef ref=new Ecef(d(v,4),d(v,5),d(v,6)), xyz=el.toEcef(start);
-            maxXyz=max(maxXyz,hypot(hypot(xyz.x()-ref.x(),xyz.y()-ref.y()),xyz.z()-ref.z()));
+            count++;
+            position.observe(hypot(hypot(xyz.x()-ref.x(),xyz.y()-ref.y()),xyz.z()-ref.z()),count);
             Geo back=el.fromEcef(ref);
+            double[] batch={start.lon(),start.lat(),start.height(),ref.x(),ref.y(),ref.z()};
+            el.toEcef(batch,0,1);
+            el.fromEcef(batch,3,1);
+            assertArrayEquals(new double[]{xyz.x(),xyz.y(),xyz.z(),back.lon(),back.lat(),back.height()},batch,row);
             assertEquals(start.lon(),back.lon(),1e-10);assertEquals(start.lat(),back.lat(),1e-10);
-            maxH=max(maxH,abs(start.height()-back.height()));
+            height.observe(abs(start.height()-back.height()),count);
             Geo other=new Geo(d(v,7),d(v,8));
             var line=Geodesy.inverse(el,start,other);
-            maxD=max(maxD,abs(line.meters()-d(v,10)));
-            maxAz=max(maxAz,abs(Geo.wrap(line.azimuth()-d(v,9))));
-            maxEnd=max(maxEnd,Geodesy.haversine(Geodesy.destination(el,start,d(v,9),d(v,10)),other));
-            count++;
+            assertEquals(line.meters(),Geodesy.length(el,start,other),1e-9);
+            assertEquals(line.meters(),Geodesy.length(el,new double[]{start.lon(),start.lat(),other.lon(),other.lat()},0,2),1e-9);
+            distance.observe(abs(line.meters()-d(v,10)),count);
+            azimuth.observe(abs(Geo.wrap(line.azimuth()-d(v,9))),count);
+            endpoint.observe(Geodesy.haversine(Geodesy.destination(el,start,d(v,9),d(v,10)),other),count);
         }
-        System.out.printf("earth n=%d XYZ_m=%.10g h_m=%.10g distance_m=%.10g azimuth_deg=%.10g endpoint_m=%.10g%n",count,maxXyz,maxH,maxD,maxAz,maxEnd);
-        assertEquals(240,count);assertTrue(maxXyz<1e-6 && maxH<1e-6);assertTrue(maxD<0.001 && maxAz<1e-7 && maxEnd<0.001);
+        assertEquals(240,count);
+        System.out.printf("earth.csv n=%d ",count);
+        position.check("XYZ_m",1e-6);
+        height.check("h_m",1e-6);
+        distance.check("distance_m",0.001);
+        azimuth.check("azimuth_deg",1e-7);
+        endpoint.check("endpoint_m",0.001);
+        System.out.println();
     }
     @Test void batch(){
         var p=Projection.zone(CGCS2000,3,39,true);
